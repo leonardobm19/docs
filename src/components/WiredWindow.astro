@@ -762,7 +762,12 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 		image-rendering: pixelated;
 	}
 
-	.wired-window .ww-picking[data-picks="2"] { background-image: url("../assets/wired-window/picking-secondary.png"); }
+	/* O jogo pinta de azul o botão da segunda lista de mobis. */
+	.wired-window .ww-picking[data-picks="2"] {
+		border-color: #363a66;
+		background-color: #4e5595;
+		background-image: url("../assets/wired-window/picking-secondary.png");
+	}
 
 	.wired-window .ww-picking[aria-pressed="false"] {
 		border-color: var(--ww-line);
@@ -773,6 +778,7 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		height: 20px;
 		margin: 16px 8px 0 9px;
 	}
 
