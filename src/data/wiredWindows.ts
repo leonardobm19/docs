@@ -41,7 +41,13 @@ export type WiredSection =
 			advanced?: WiredOption[];
 			/** Opções que não usam o Valor referência e o desativam. */
 			withoutOperand?: string[];
+			/** Caixas de marcar logo abaixo da lista, na mesma seção. */
+			checks?: string[];
 	  }
+	/** Escolha única. `initial` é a posição da opção que vem marcada. */
+	| { kind: "choice"; title: string; options: string[]; initial?: number; columns?: 2 }
+	/** Número inteiro com campo e barra deslizante. */
+	| { kind: "amount"; title: string; min: number; max: number; initial: number }
 	| {
 			kind: "reference";
 			title: string;
@@ -74,6 +80,44 @@ export const MAX_PICKED_FURNI = 20;
 
 const FURNI_SOURCES = ["furni.0", "furni.100", "furni.101", "furni.200", "furni.201"];
 const USER_SOURCES = ["users.0", "users.200", "users.201"];
+
+const PICKED_FURNI: SourceSection = {
+	kind: "source",
+	title: "wiredfurni.params.sources.furni.title",
+	sources: ["furni.0", "furni.100", "furni.200", "furni.201"],
+	initial: "furni.100",
+};
+const USERS: SourceSection = {
+	kind: "source",
+	title: "wiredfurni.params.sources.users.title",
+	sources: USER_SOURCES,
+};
+
+const TEAMS: WiredSection = {
+	kind: "choice",
+	title: "wiredfurni.params.team",
+	options: [1, 2, 3, 4].map((id) => `wiredfurni.params.team.${id}`),
+	columns: 2,
+};
+const SCORE: WiredSection[] = [
+	{ kind: "amount", title: "wiredfurni.params.setpoints2", min: 1, max: 1000, initial: 5 },
+	{
+		kind: "choice",
+		title: "wiredfurni.params.points_operation",
+		options: ["wiredfurni.params.points_operation.0", "wiredfurni.params.points_operation.1"],
+	},
+];
+
+/** Janela que só pede os mobis, o atraso e a fonte dos mobis. */
+const FURNI_EFFECT: WiredWindowDefinition = {
+	kind: "EFEITO WIRED",
+	sections: [{ kind: "picks" }, { kind: "delay" }, { kind: "advanced", sections: [PICKED_FURNI] }],
+};
+/** Janela que só pede o atraso e a fonte dos usuários. */
+const USER_EFFECT: WiredWindowDefinition = {
+	kind: "EFEITO WIRED",
+	sections: [{ kind: "delay" }, { kind: "advanced", sections: [USERS] }],
+};
 
 const operation = (id: number): WiredOption => ({
 	id: String(id),
@@ -204,6 +248,135 @@ export const WIRED_WINDOWS: Record<string, WiredWindowDefinition> = {
 				],
 			},
 		],
+	},
+
+	wf_act_call_stacks: FURNI_EFFECT,
+	wf_act_chase: FURNI_EFFECT,
+	wf_act_flee: FURNI_EFFECT,
+	wf_act_toggle_to_rnd: FURNI_EFFECT,
+
+	wf_act_leave_team: USER_EFFECT,
+	wf_act_unfreeze: USER_EFFECT,
+
+	wf_act_toggle_state: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{
+				kind: "choice",
+				title: "wiredfurni.params.toggletype_selection",
+				options: ["wiredfurni.params.toggletype.0", "wiredfurni.params.toggletype.1"],
+			},
+			...FURNI_EFFECT.sections,
+		],
+	},
+
+	wf_act_control_clock: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{
+				kind: "choice",
+				title: "wiredfurni.params.clock_control",
+				options: [0, 1, 2, 3, 4].map((id) => `wiredfurni.params.clock_control.${id}`),
+			},
+			...FURNI_EFFECT.sections,
+		],
+	},
+
+	wf_act_teleport_to: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{
+				kind: "checks",
+				title: "wiredfurni.params.teleport.options",
+				options: ["wiredfurni.params.teleport.options.0"],
+			},
+			{ kind: "picks" },
+			{ kind: "delay" },
+			{ kind: "advanced", sections: [PICKED_FURNI, USERS] },
+		],
+	},
+
+	wf_act_teleport_to_room: {
+		kind: "EFEITO WIRED",
+		sections: [{ kind: "picks" }, { kind: "delay" }, { kind: "advanced", sections: [PICKED_FURNI, USERS] }],
+	},
+
+	wf_act_user_to_furni: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{
+				kind: "choice",
+				title: "wiredfurni.params.user_move.walkmode",
+				options: [0, 1, 2].map((id) => `wiredfurni.params.user_move.walkmode.${id}`),
+			},
+			{ kind: "picks" },
+			{ kind: "delay" },
+			{ ...PICKED_FURNI, title: "wiredfurni.params.sources.furni.title.mv.1" },
+			{ ...USERS, title: "wiredfurni.params.sources.furni.title.mv_user2" },
+		],
+	},
+
+	wf_act_furni_to_furni: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{ kind: "delay" },
+			{ kind: "source", title: "wiredfurni.params.sources.furni.title.mv.0", sources: FURNI_SOURCES },
+			{
+				kind: "source",
+				title: "wiredfurni.params.sources.furni.title.mv.1",
+				sources: FURNI_SOURCES,
+				initial: "furni.100",
+			},
+		],
+	},
+
+	wf_act_furni_to_user: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{ kind: "picks" },
+			{ kind: "delay" },
+			{ ...PICKED_FURNI, title: "wiredfurni.params.sources.furni.title.mv.0" },
+			{ ...USERS, title: "wiredfurni.params.sources.furni.title.mv_user" },
+		],
+	},
+
+	wf_act_freeze: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{
+				kind: "select",
+				title: "wiredfurni.params.freeze.effect_selection",
+				options: [0, 1, 2, 3, 4].map((id) => ({
+					id: String(id),
+					key: `wiredfurni.params.freeze.effect.${id}`,
+				})),
+				checks: ["wiredfurni.params.freeze.cancel_on_teleport"],
+			},
+			...USER_EFFECT.sections,
+		],
+	},
+
+	wf_act_join_team: {
+		kind: "EFEITO WIRED",
+		sections: [
+			TEAMS,
+			{
+				kind: "choice",
+				title: "wiredfurni.params.choose_type",
+				options: [0, 1, 2].map((id) => `wiredfurni.params.team_type.${id}`),
+			},
+			...USER_EFFECT.sections,
+		],
+	},
+
+	wf_act_give_score: {
+		kind: "EFEITO WIRED",
+		sections: [...SCORE, ...USER_EFFECT.sections],
+	},
+
+	wf_act_give_score_tm: {
+		kind: "EFEITO WIRED",
+		sections: [...SCORE, TEAMS, { kind: "delay" }],
 	},
 };
 

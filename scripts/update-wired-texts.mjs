@@ -26,15 +26,20 @@ if (!response.ok) {
 	process.exit(1);
 }
 
-const texts = {};
+const all = {};
 for (const line of (await response.text()).split(/\r?\n/)) {
 	const separator = line.indexOf("=");
 	if (separator < 1) continue;
 
-	const key = line.slice(0, separator);
-	if (PREFIXES.some((prefix) => key.startsWith(prefix)) || EXTRA_KEYS.includes(key)) {
-		texts[key] = line.slice(separator + 1);
-	}
+	all[line.slice(0, separator)] = line.slice(separator + 1);
+}
+
+// Alguns textos só apontam para outro, como `${fx_12}` nos efeitos do Congelar Habbo.
+const resolve = (text) => text.replace(/\$\{([^}]+)\}/g, (reference, key) => all[key] ?? reference);
+
+const texts = {};
+for (const [key, text] of Object.entries(all)) {
+	if (PREFIXES.some((prefix) => key.startsWith(prefix)) || EXTRA_KEYS.includes(key)) texts[key] = resolve(text);
 }
 
 const sorted = Object.fromEntries(

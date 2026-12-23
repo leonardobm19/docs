@@ -84,20 +84,6 @@ const MENU: ({ id: string; disabled?: boolean; toggle?: boolean; tooltip?: strin
 
 const optionText = (option: WiredOption) => ("text" in option ? option.text : t(option.key));
 
-const sourceConfig = (key: SourceKey) => {
-	const picks = (PICKED_SOURCES.indexOf(key) + 1) as 0 | 1 | 2;
-	const text = t(`wiredfurni.params.sources.${key}`);
-	return { text: picks ? `${text} [0/${MAX_PICKED_FURNI}]` : text, picks };
-};
-
-const sourceGroups = ({ sources, initial }: Pick<SourceSection, "sources" | "initial">) => {
-	const groups: Record<string, SourceKey[]> = Array.isArray(sources) ? { fixed: sources } : sources;
-	return {
-		groups: Object.fromEntries(Object.entries(groups).map(([group, keys]) => [group, keys.map(sourceConfig)])),
-		initial: initial && groups.fixed ? groups.fixed.indexOf(initial) : 0,
-	};
-};
-
 const sections = definition?.sections ?? [];
 const ofKind = <K extends WiredSection["kind"]>(kind: K) =>
 	sections.filter((section): section is Extract<WiredSection, { kind: K }> => section.kind === kind);
@@ -112,6 +98,23 @@ const initialTarget: VariableTarget = variable?.initial ?? "user";
 const allSources = [...sourceSections, ...(reference ? [reference] : [])].flatMap(({ sources }) =>
 	Array.isArray(sources) ? sources : Object.values(sources).flat(),
 );
+const dualPicks = PICKED_SOURCES.every((key) => allSources.includes(key));
+// Com a seção "Selecionar Mobi [0/20]", a contagem fica nela e sai do nome da fonte.
+const countInSource = dualPicks || !ofKind("picks").length;
+
+const sourceConfig = (key: SourceKey) => {
+	const picks = (PICKED_SOURCES.indexOf(key) + 1) as 0 | 1 | 2;
+	const text = t(`wiredfurni.params.sources.${key}`);
+	return { text: picks && countInSource ? `${text} [0/${MAX_PICKED_FURNI}]` : text, picks };
+};
+
+const sourceGroups = ({ sources, initial }: Pick<SourceSection, "sources" | "initial">) => {
+	const groups: Record<string, SourceKey[]> = Array.isArray(sources) ? { fixed: sources } : sources;
+	return {
+		groups: Object.fromEntries(Object.entries(groups).map(([group, keys]) => [group, keys.map(sourceConfig)])),
+		initial: initial && groups.fixed ? groups.fixed.indexOf(initial) : 0,
+	};
+};
 
 const config: WindowConfig = {
 	target: initialTarget,
@@ -124,10 +127,12 @@ const config: WindowConfig = {
 			withoutOperand: withoutOperand.map((id) => all.findIndex((option) => option.id === id)),
 		};
 	}),
+	choices: ofKind("choice").map(({ initial = 0 }) => initial),
+	amounts: ofKind("amount").map(({ min, max, initial }) => ({ min, max, initial })),
 	reference: reference && { ...sourceGroups(reference), target: reference.initial },
 	sources: sourceSections.map(sourceGroups),
 	confirm: confirm && { title: t(confirm.title), body: t(confirm.body) },
-	dualPicks: PICKED_SOURCES.every((key) => allSources.includes(key)),
+	dualPicks,
 	texts: {
 		error: t("wiredfurni.error.title"),
 		invalid: t("wiredfurni.params.variables.reference_value.invalid"),
@@ -142,7 +147,7 @@ const config: WindowConfig = {
 
 /** A seção pode mostrar o botão "Habilitar escolha de mobis". */
 const canPick = ({ sources }: SourceSection) =>
-	config.dualPicks && (Array.isArray(sources) ? sources : Object.values(sources).flat()).some((key) => PICKED_SOURCES.includes(key));
+	dualPicks && (Array.isArray(sources) ? sources : Object.values(sources).flat()).some((key) => PICKED_SOURCES.includes(key));
 
 const firstSource = (groups: ReturnType<typeof sourceGroups>, target: VariableTarget) =>
 	(groups.groups.fixed ?? groups.groups[target])[groups.initial].text;
@@ -212,7 +217,7 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 		}
 
 		if (section.kind === "select") {
-			const { options, advanced = [] } = section;
+			const { options, advanced = [], checks = [] } = section;
 			return (
 				<div class="ww-section" data-section="select">
 					<strong class="ww-label">{t(section.title)}</strong>
@@ -232,6 +237,46 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 								<button type="button" role="option" class="ww-option" data-option={options.length + index} data-advanced aria-selected="false" hidden>{optionText(option)}</button>
 							))}
 						</div>
+					</div>
+					{checks.map((option) => (
+						<label class="ww-check ww-check--row">
+							<input type="checkbox" data-check />
+							<span>{t(option)}</span>
+						</label>
+					))}
+				</div>
+			);
+		}
+
+		if (section.kind === "choice") {
+			const { options, initial = 0, columns } = section;
+			return (
+				<div class="ww-section ww-section--choice" data-section="choice">
+					<strong class="ww-label">{t(section.title)}</strong>
+					<div class:list={["ww-choices", { "ww-choices--columns": columns === 2 }]} role="radiogroup" aria-label={t(section.title)}>
+						{options.map((option, index) => (
+							<button type="button" role="radio" class="ww-choice" data-choice={index} aria-checked={String(index === initial)}>{t(option)}</button>
+						))}
+					</div>
+				</div>
+			);
+		}
+
+		if (section.kind === "amount") {
+			const { min, max, initial } = section;
+			return (
+				<div class="ww-section ww-section--delay" data-section="amount">
+					<div class="ww-row">
+						<label class="ww-label ww-delay-label">
+							<strong>{t(section.title)}</strong>
+							<span class="ww-field ww-delay-field"><input type="text" inputmode="numeric" value={initial} autocomplete="off" data-amount-text /></span>
+						</label>
+						<div class="ww-bubble" role="alert" hidden></div>
+					</div>
+					<div class="ww-slider">
+						<button type="button" class="ww-button" data-amount-move="-1" aria-label="Diminuir o valor"><i class="ww-icon ww-icon--arrow-left"></i></button>
+						<input type="range" min={min} max={max} step="1" value={initial} aria-label={t(section.title)} data-amount-range />
+						<button type="button" class="ww-button" data-amount-move="1" aria-label="Aumentar o valor"><i class="ww-icon ww-icon--arrow-right"></i></button>
 					</div>
 				</div>
 			);
@@ -811,6 +856,45 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 	}
 
 	.ww-section--checks .ww-label + .ww-check { margin-top: 3px; }
+
+	.wired-window .ww-check--row {
+		align-items: center;
+		margin-block: 6px 1px;
+		padding: 0;
+		border: 0;
+	}
+
+	/* Escolha única */
+	.ww-section--choice { padding-bottom: 4px; }
+	.ww-choices { margin-top: 3px; }
+	.ww-choices--columns { display: grid; grid-template-columns: 111px 1fr; margin-bottom: 4px; }
+
+	.wired-window .ww-choice {
+		position: relative;
+		display: block;
+		width: 100%;
+		padding: 4px 0 4px 17px;
+		line-height: 12px;
+		text-align: start;
+	}
+
+	.wired-window .ww-choice::before {
+		content: "";
+		position: absolute;
+		top: 4px;
+		left: 0;
+		width: 11px;
+		height: 11px;
+		border: 1px solid;
+		border-color: #585858 #747474 #808080 #626262;
+		border-radius: 50%;
+		background: #fff;
+		box-shadow: inset 1px 1px 1px #b5b5b5, 0 1px #f7f7f7;
+	}
+
+	.wired-window .ww-choice[aria-checked="true"]::before {
+		background: radial-gradient(circle at 50% 38%, #535353 1.6px, #000 2.4px 3.4px, transparent 3.9px) #fff;
+	}
 
 	.ww-disabled .ww-label { color: #8f8f8f; }
 	.ww-disabled .ww-field { opacity: 0.5; }

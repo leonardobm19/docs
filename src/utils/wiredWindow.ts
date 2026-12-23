@@ -25,6 +25,9 @@ export interface WindowConfig {
 	requires?: string;
 	variables?: Record<Target, VariableConfig[]>;
 	selects: { texts: string[]; withoutOperand: number[] }[];
+	/** Opção que vem marcada em cada escolha única. */
+	choices: number[];
+	amounts: { min: number; max: number; initial: number }[];
 	reference?: SourceGroupConfig & { target: Target };
 	sources: SourceGroupConfig[];
 	confirm?: { title: string; body: string };
@@ -37,6 +40,8 @@ interface State {
 	target: Target;
 	variables: Partial<Record<Target, string>>;
 	selects: number[];
+	choices: number[];
+	amounts: number[];
 	reference: {
 		text: string;
 		usesVariable: boolean;
@@ -110,6 +115,8 @@ export class WiredWindow extends HTMLElement {
 			target: config.target,
 			variables: {},
 			selects: config.selects.map(() => 0),
+			choices: [...config.choices],
+			amounts: config.amounts.map(({ initial }) => initial),
 			reference: {
 				text: "0",
 				usesVariable: false,
@@ -136,7 +143,7 @@ export class WiredWindow extends HTMLElement {
 			if (more) more.hidden = false;
 		}
 		this.toggleAdvanced(false);
-		this.setDelayError("");
+		for (const section of this.all("[data-section='delay'], [data-section='amount']")) this.setNumberError(section, "");
 		this.render(true);
 	}
 
@@ -158,6 +165,15 @@ export class WiredWindow extends HTMLElement {
 				option.setAttribute("aria-selected", String(position === selected)),
 			);
 		});
+
+		this.all("[data-section='choice']").forEach((section, index) => {
+			this.all("[data-choice]", section).forEach((option, position) => {
+				const checked = position === state.choices[index];
+				option.setAttribute("aria-checked", String(checked));
+				option.tabIndex = checked ? 0 : -1;
+			});
+		});
+		this.all("[data-section='amount']").forEach((section, index) => this.renderAmount(section, index, syncInputs));
 
 		this.all("[data-check]").forEach((input, index) => ((input as HTMLInputElement).checked = state.checks[index]));
 		this.all("[data-section='source']").forEach((section, index) =>
@@ -309,6 +325,8 @@ export class WiredWindow extends HTMLElement {
 		else if (button.matches("[data-show-advanced]")) this.showAdvancedOptions(button);
 		else if (dataset.delayMode) this.chooseDelayMode(button);
 		else if (dataset.option) this.chooseOption(button);
+		else if (dataset.choice) this.chooseChoice(button);
+		else if (dataset.amountMove) this.moveAmount(button, Number(dataset.amountMove));
 		else if (dataset.delayMove) this.moveDelay(Number(dataset.delayMove));
 		else if (button.matches(".ww-picking")) this.choosePicks(button);
 		else if (button.matches("[data-advanced-toggle]")) this.toggleAdvanced();
@@ -320,6 +338,8 @@ export class WiredWindow extends HTMLElement {
 		const input = event.target as HTMLInputElement;
 		if (input.matches("[data-delay-range]")) this.setDelay(Number(input.value));
 		else if (input.matches("[data-delay-text]")) this.typeDelay(input.value);
+		else if (input.matches("[data-amount-range]")) this.setAmount(input, Number(input.value));
+		else if (input.matches("[data-amount-text]")) this.typeAmount(input);
 		else if (input.matches(".ww-reference input")) this.setReferenceText(input.value);
 		else if (input.matches(".ww-search")) {
 			const picker = input.closest<HTMLElement>("[data-picker]")!;
@@ -530,6 +550,58 @@ export class WiredWindow extends HTMLElement {
 		for (const option of options) option.hidden = false;
 		button.hidden = true;
 		options[0]?.focus({ preventScroll: true });
+	}
+
+	private chooseChoice(button: HTMLElement) {
+		const section = button.closest<HTMLElement>("[data-section]")!;
+		this.state.choices[this.all("[data-section='choice']").indexOf(section)] = Number(button.dataset.choice);
+		this.render();
+	}
+
+	// ── Número com barra ───────────────────────────────────────────
+
+	private amountOf(element: HTMLElement) {
+		const section = element.closest<HTMLElement>("[data-section]")!;
+		const index = this.all("[data-section='amount']").indexOf(section);
+		return { section, index, ...this.config.amounts[index] };
+	}
+
+	private setAmount(element: HTMLElement, value: number) {
+		const { section, index, min, max } = this.amountOf(element);
+		this.state.amounts[index] = Math.min(max, Math.max(min, value));
+		this.setNumberError(section, "");
+		this.renderAmount(section, index, true);
+	}
+
+	private moveAmount(button: HTMLElement, direction: number) {
+		this.setAmount(button, this.state.amounts[this.amountOf(button).index] + direction);
+	}
+
+	private typeAmount(input: HTMLInputElement) {
+		const { section, index, min, max } = this.amountOf(input);
+		const value = Number(input.value);
+		if (!/^\d+$/.test(input.value)) return this.setNumberError(section, this.config.texts.number);
+		if (value < min || value > max) return this.setNumberError(section, this.betweenText(min, max));
+		this.state.amounts[index] = value;
+		this.setNumberError(section, "");
+		this.renderAmount(section, index, false);
+	}
+
+	private renderAmount(section: HTMLElement, index: number, syncInput: boolean) {
+		const value = String(this.state.amounts[index]);
+		this.one<HTMLInputElement>("[data-amount-range]", section).value = value;
+		if (syncInput) this.one<HTMLInputElement>("[data-amount-text]", section).value = value;
+	}
+
+	private betweenText(min: number, max: number) {
+		return this.config.texts.between.replace("%min%", String(min)).replace("%max%", String(max));
+	}
+
+	private setNumberError(section: HTMLElement, text: string) {
+		const field = this.one(".ww-delay-field", section);
+		field.classList.toggle("ww-invalid", !!text);
+		this.one("input", field).setAttribute("aria-invalid", String(!!text));
+		this.setBubble(section, text);
 	}
 
 	// ── Tipo de variável e fontes ──────────────────────────────────
@@ -805,23 +877,16 @@ export class WiredWindow extends HTMLElement {
 		const { delay } = this.state;
 		const { step, max, pattern } = this.delayMode;
 		const value = Number(text.replace(",", "."));
-		const { number, between } = this.config.texts;
 
-		if (!text || Number.isNaN(value) || !pattern.test(text)) return this.setDelayError(number);
-		if (value < 0 || value > max * step) {
-			return this.setDelayError(between.replace("%min%", "0").replace("%max%", String(max * step)));
-		}
+		if (!text || Number.isNaN(value) || !pattern.test(text)) return this.setDelayError(this.config.texts.number);
+		if (value < 0 || value > max * step) return this.setDelayError(this.betweenText(0, max * step));
 		delay.values[delay.mode] = Math.round(value / step);
 		this.setDelayError("");
 		this.renderDelay(false);
 	}
 
 	private setDelayError(text: string) {
-		const section = this.querySelector<HTMLElement>("[data-section='delay']");
-		if (!section) return;
-		this.one(".ww-delay-field", section).classList.toggle("ww-invalid", !!text);
-		this.one("[data-delay-text]", section).setAttribute("aria-invalid", String(!!text));
-		this.setBubble(section, text);
+		this.setNumberError(this.one("[data-section='delay']"), text);
 	}
 
 	private renderDelay(syncInput: boolean) {
