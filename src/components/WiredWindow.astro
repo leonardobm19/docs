@@ -3,6 +3,7 @@ import "@fontsource/ubuntu/latin-400.css";
 import "@fontsource/ubuntu/latin-500.css";
 import "@fontsource/ubuntu/latin-700.css";
 
+import type { WindowConfig } from "@utils/wiredWindow";
 import texts from "../data/wired-texts.json";
 import {
 	MAX_PICKED_FURNI,
@@ -10,8 +11,10 @@ import {
 	WIRED_VARIABLES,
 	WIRED_WINDOWS,
 	type SourceKey,
+	type SourceSection,
 	type VariableTarget,
 	type WiredOption,
+	type WiredSection,
 } from "../data/wiredWindows";
 
 interface Props {
@@ -64,45 +67,119 @@ const PICKER_TABS = ["all", "recent", "user_created", "dynamic", "internal", "se
 	text: t(`wiredfurni.variable_picker.tab.${id}`),
 }));
 
+// Itens do menu ☰, na ordem do jogo. `null` é a linha que separa os grupos.
+const MENU: ({ id: string; disabled?: boolean; toggle?: boolean; tooltip?: string } | null)[] = [
+	{ id: "copy", tooltip: "copy_paste" },
+	{ id: "paste", tooltip: "copy_paste", disabled: true },
+	{ id: "paste_into", tooltip: "paste_into", toggle: true },
+	null,
+	{ id: "clear_picks", disabled: true },
+	{ id: "reset" },
+	null,
+	{ id: "open_menu" },
+	null,
+	{ id: "save", tooltip: "save" },
+	{ id: "close" },
+];
+
 const optionText = (option: WiredOption) => ("text" in option ? option.text : t(option.key));
 
-const sourceText = (key: SourceKey) => {
+const sourceConfig = (key: SourceKey) => {
+	const picks = (PICKED_SOURCES.indexOf(key) + 1) as 0 | 1 | 2;
 	const text = t(`wiredfurni.params.sources.${key}`);
-	return PICKED_SOURCES.includes(key) ? `${text} [0/${MAX_PICKED_FURNI}]` : text;
+	return { text: picks ? `${text} [0/${MAX_PICKED_FURNI}]` : text, picks };
 };
 
-const sourceList = (sources: Partial<Record<VariableTarget, SourceKey[]>>) =>
-	Object.fromEntries(
-		Object.entries(sources).map(([target, keys]) => [
-			target,
-			(keys ?? []).map((key) => ({
-				text: sourceText(key),
-				// O botão de escolha só existe quando a seção tem as duas listas de mobis.
-				picks: PICKED_SOURCES.includes(key) && PICKED_SOURCES.every((picked) => keys?.includes(picked)),
-				primary: key === PICKED_SOURCES[0],
-			})),
-		]),
-	);
+const sourceGroups = ({ sources, initial }: Pick<SourceSection, "sources" | "initial">) => {
+	const groups: Record<string, SourceKey[]> = Array.isArray(sources) ? { fixed: sources } : sources;
+	return {
+		groups: Object.fromEntries(Object.entries(groups).map(([group, keys]) => [group, keys.map(sourceConfig)])),
+		initial: initial && groups.fixed ? groups.fixed.indexOf(initial) : 0,
+	};
+};
 
 const sections = definition?.sections ?? [];
-const variableSection = sections.find((section) => section.kind === "variable");
-const initialTarget: VariableTarget = variableSection?.initial ?? "user";
-const usesVariables = sections.some(({ kind }) => kind === "variable" || kind === "reference");
+const ofKind = <K extends WiredSection["kind"]>(kind: K) =>
+	sections.filter((section): section is Extract<WiredSection, { kind: K }> => section.kind === kind);
+
+const variable = ofKind("variable")[0];
+const reference = ofKind("reference")[0];
+const confirm = ofKind("checks").find((section) => section.confirm)?.confirm;
+const sourceSections = sections.flatMap((section) =>
+	section.kind === "source" ? [section] : section.kind === "advanced" ? section.sections : [],
+);
+const initialTarget: VariableTarget = variable?.initial ?? "user";
+const allSources = [...sourceSections, ...(reference ? [reference] : [])].flatMap(({ sources }) =>
+	Array.isArray(sources) ? sources : Object.values(sources).flat(),
+);
+
+const config: WindowConfig = {
+	target: initialTarget,
+	requires: variable?.requires,
+	variables: variable || reference ? WIRED_VARIABLES : undefined,
+	selects: ofKind("select").map(({ options, advanced = [], withoutOperand = [] }) => {
+		const all = [...options, ...advanced];
+		return {
+			texts: all.map(optionText),
+			withoutOperand: withoutOperand.map((id) => all.findIndex((option) => option.id === id)),
+		};
+	}),
+	reference: reference && { ...sourceGroups(reference), target: reference.initial },
+	sources: sourceSections.map(sourceGroups),
+	confirm: confirm && { title: t(confirm.title), body: t(confirm.body) },
+	dualPicks: PICKED_SOURCES.every((key) => allSources.includes(key)),
+	texts: {
+		error: t("wiredfurni.error.title"),
+		invalid: t("wiredfurni.params.variables.reference_value.invalid"),
+		number: t("wiredfurni.params.number_input.invalid"),
+		between: t("wiredfurni.params.number_input.between"),
+		ok: t("generic.ok"),
+		cancel: t("cancel"),
+		expand: t("wiredfurni.params.sources.expand"),
+		collapse: t("wiredfurni.params.sources.collapse"),
+	},
+};
+
+/** A seção pode mostrar o botão "Habilitar escolha de mobis". */
+const canPick = ({ sources }: SourceSection) =>
+	config.dualPicks && (Array.isArray(sources) ? sources : Object.values(sources).flat()).some((key) => PICKED_SOURCES.includes(key));
+
+const firstSource = (groups: ReturnType<typeof sourceGroups>, target: VariableTarget) =>
+	(groups.groups.fixed ?? groups.groups[target])[groups.initial].text;
+
+const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 ---
 
 {!insidePage && <p>{label}</p>}
 {insidePage && (
-<wired-window
-	class="wired-window not-content"
-	role="group"
-	aria-label={label}
-	data-target={initialTarget}
-	data-pagefind-ignore
->
+<wired-window class="wired-window not-content" role="group" aria-label={label} data-pagefind-ignore>
 	<div class="ww-header">
-		<span class="ww-button ww-header-menu" aria-hidden="true"><i class="ww-icon ww-icon--menu"></i></span>
+		<div class="ww-header-menu" data-popup-root>
+			<button type="button" class="ww-button" data-open="menu" aria-haspopup="menu" aria-expanded="false" aria-label="Menu da janela">
+				<i class="ww-icon ww-icon--menu"></i>
+			</button>
+			<div class="ww-menu" data-popup="menu" role="menu" hidden>
+				{MENU.map((item) =>
+					item === null ? (
+						<span class="ww-menu-line" role="separator"></span>
+					) : item.id === "open_menu" ? (
+						<a role="menuitem" class="ww-menu-item" href="/referencia/ferramentas-do-criador/visao-geral/">{t("wiredfurni.params.menu.open_menu")}</a>
+					) : (
+						<button
+							type="button"
+							role={item.toggle ? "menuitemcheckbox" : "menuitem"}
+							class="ww-menu-item"
+							data-menu={item.id}
+							aria-disabled={item.disabled ? "true" : undefined}
+							aria-checked={item.toggle ? "false" : undefined}
+							title={item.tooltip && t(`wiredfurni.params.menu.${item.tooltip}.tooltip`)}
+						>{t(`wiredfurni.params.menu.${item.id}`)}</button>
+					),
+				)}
+			</div>
+		</div>
 		<span class="ww-header-title">{t("wiredfurni.title")}</span>
-		<span class="ww-button ww-header-close" aria-hidden="true"><i class="ww-icon ww-icon--close"></i></span>
+		<button type="button" class="ww-button ww-header-close" data-reset aria-label={t("wiredfurni.params.menu.close")}><i class="ww-icon ww-icon--close"></i></button>
 		<strong class="ww-kind">{definition?.kind}</strong>
 		<span class="ww-name">{title}</span>
 	</div>
@@ -110,26 +187,18 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 	{sections.map((section) => {
 		if (section.kind === "variable") {
 			return (
-				<div class="ww-section" data-section="variable" data-requires={section.requires}>
+				<div class="ww-section" data-section="variable">
 					<div class="ww-row">
 						<strong class="ww-label">{t(section.title)}</strong>
 						<div class="ww-targets" role="radiogroup" aria-label={t("wiredfurni.params.variables.variable_selection.tooltip")}>
 							{section.targets.map((target) => (
-								<button
-									type="button"
-									role="radio"
-									class={`ww-target ww-target--${target}`}
-									data-target={target}
-									aria-checked={String(target === section.initial)}
-									aria-label={TARGET_TEXTS[target]}
-									title={TARGET_TEXTS[target]}
-								>
+								<button type="button" role="radio" class={`ww-target ww-target--${target}`} data-target={target} aria-checked={String(target === section.initial)} aria-label={TARGET_TEXTS[target]} title={TARGET_TEXTS[target]}>
 									<i class={`ww-icon ww-icon--type-${target}`}></i>
 								</button>
 							))}
 						</div>
 					</div>
-					<div class="ww-field-wrap">
+					<div class="ww-field-wrap" data-popup-root>
 						<button type="button" class="ww-field ww-combo" data-open="picker" aria-haspopup="dialog" aria-expanded="false">
 							<span class="ww-field-text ww-placeholder" data-placeholder={t("wiredfurni.variable_picker.search")}>{t("wiredfurni.variable_picker.search")}</span>
 							<i class="ww-icon ww-icon--arrow-down"></i>
@@ -143,25 +212,24 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 		}
 
 		if (section.kind === "select") {
+			const { options, advanced = [] } = section;
 			return (
 				<div class="ww-section" data-section="select">
 					<strong class="ww-label">{t(section.title)}</strong>
-					<div class="ww-field-wrap">
+					<div class="ww-field-wrap" data-popup-root>
 						<button type="button" class="ww-field ww-select" data-open="select" aria-haspopup="listbox" aria-expanded="false" aria-label={t(section.title)}>
-							<span class="ww-field-text" data-initial={optionText(section.options[0])}>{optionText(section.options[0])}</span>
+							<span class="ww-field-text">{optionText(options[0])}</span>
 							<i class="ww-icon ww-icon--arrow-down"></i>
 						</button>
 						<div class="ww-popup ww-options" data-popup="select" role="listbox" aria-label={t(section.title)} hidden>
-							{section.options.map((option, index) => (
-								<button type="button" role="option" class="ww-option" aria-selected={String(index === 0)}>{optionText(option)}</button>
+							{options.map((option, index) => (
+								<button type="button" role="option" class="ww-option" data-option={index} aria-selected={String(index === 0)}>{optionText(option)}</button>
 							))}
-							{section.advanced && (
-								<button type="button" role="option" class="ww-option" data-show-advanced aria-selected="false">
-									{t("wiredfurni.params.variables.operation.advanced")}
-								</button>
+							{advanced.length > 0 && (
+								<button type="button" role="option" class="ww-option" data-show-advanced aria-selected="false">{t("wiredfurni.params.variables.operation.advanced")}</button>
 							)}
-							{section.advanced?.map((option) => (
-								<button type="button" role="option" class="ww-option" data-advanced aria-selected="false" hidden>{optionText(option)}</button>
+							{advanced.map((option, index) => (
+								<button type="button" role="option" class="ww-option" data-option={options.length + index} data-advanced aria-selected="false" hidden>{optionText(option)}</button>
 							))}
 						</div>
 					</div>
@@ -171,24 +239,12 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 
 		if (section.kind === "reference") {
 			return (
-				<div
-					class="ww-section"
-					data-section="reference"
-					data-sources={JSON.stringify(sourceList(section.sources))}
-					data-target={section.initial}
-					data-initial={section.initial}
-				>
+				<div class="ww-section" data-section="reference">
 					<strong class="ww-label">{t(section.title)}</strong>
-					<div class="ww-field-wrap">
+					<div class="ww-field-wrap" data-popup-root>
+						<div class="ww-bubble" role="alert" hidden></div>
 						<div class="ww-field ww-reference">
-							<input
-								type="text"
-								inputmode="numeric"
-								value="0"
-								autocomplete="off"
-								aria-label={t(section.title)}
-								data-invalid={t("wiredfurni.params.variables.reference_value.invalid")}
-							/>
+							<input type="text" value="0" autocomplete="off" spellcheck="false" aria-label={t(section.title)} />
 							<i class="ww-reference-type" hidden></i>
 							<button type="button" data-open="reference" aria-haspopup="dialog" aria-expanded="false" aria-label={t("wiredfurni.params.variables.reference_value.popup")} title={t("wiredfurni.params.variables.reference_value.popup")}>
 								<i class="ww-icon ww-icon--choose-variable"></i>
@@ -198,20 +254,10 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 							<fieldset class="ww-reference-source">
 								<div class="ww-row">
 									<strong class="ww-label">{t("wiredfurni.params.sources.merged.title.variables")}</strong>
-									<button type="button" class="ww-picking" aria-pressed="true" title={t("wiredfurni.params.furni_picking.tooltip")} aria-label={t("wiredfurni.params.furni_picking.tooltip")} hidden>
-										<i class="ww-icon ww-icon--picking"></i>
-									</button>
+									<button type="button" class="ww-picking" aria-pressed="false" title={pickingTooltip} aria-label={pickingTooltip} hidden></button>
 									<div class="ww-targets" role="radiogroup" aria-label={t("wiredfurni.params.sources.merged.title.variables")}>
 										{ALL_TARGETS.map((target) => (
-											<button
-												type="button"
-												role="radio"
-												class={`ww-target ww-target--${target}`}
-												data-target={target}
-												aria-checked={String(target === section.initial)}
-												aria-label={TARGET_TEXTS[target]}
-												title={TARGET_TEXTS[target]}
-											>
+											<button type="button" role="radio" class={`ww-target ww-target--${target}`} data-target={target} aria-checked={String(target === section.initial)} aria-label={TARGET_TEXTS[target]} title={TARGET_TEXTS[target]}>
 												<i class={`ww-icon ww-icon--type-${target}`}></i>
 											</button>
 										))}
@@ -219,17 +265,40 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 								</div>
 								<div class="ww-cycle" data-cycle>
 									<button type="button" class="ww-button" data-step="-1" aria-label="Fonte anterior"><i class="ww-icon ww-icon--arrow-left"></i></button>
-									<span aria-live="polite">{sourceText(section.sources[section.initial][0])}</span>
+									<span aria-live="polite">{firstSource(sourceGroups(section), section.initial)}</span>
 									<button type="button" class="ww-button" data-step="1" aria-label="Próxima fonte"><i class="ww-icon ww-icon--arrow-right"></i></button>
 								</div>
 							</fieldset>
 							<label class="ww-check">
-								<input type="checkbox" data-same-holder />
+								<input type="checkbox" data-same-holder disabled />
 								<span>{t("wiredfurni.params.variables.reference_value.same_holder")}</span>
 							</label>
 							<div class="ww-picker" data-picker></div>
 						</div>
 					</div>
+				</div>
+			);
+		}
+
+		if (section.kind === "checks") {
+			return (
+				<div class="ww-section ww-section--checks" data-section="checks">
+					<strong class="ww-label">{t(section.title)}</strong>
+					{section.options.map((option) => (
+						<label class="ww-check">
+							<input type="checkbox" data-check />
+							<span>{t(option)}</span>
+						</label>
+					))}
+				</div>
+			);
+		}
+
+		if (section.kind === "picks") {
+			return (
+				<div class="ww-section ww-section--picks">
+					<strong class="ww-label">{t("wiredfurni.pickfurnis.caption").replace("%count%", "0").replace("%limit%", String(MAX_PICKED_FURNI))}</strong>
+					<div class="ww-hint">{t("wiredfurni.pickfurnis.desc")}</div>
 				</div>
 			);
 		}
@@ -242,52 +311,59 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 							<strong>{t("wiredfurni.params.delay.seconds")}</strong>
 							<span class="ww-field ww-delay-field"><input type="text" inputmode="decimal" value="0" autocomplete="off" data-delay-text /></span>
 						</label>
-						<div class="ww-field-wrap ww-delay-mode">
+						<div class="ww-bubble" role="alert" hidden></div>
+						<div class="ww-field-wrap ww-delay-mode" data-popup-root>
 							<button type="button" class="ww-button" data-open="delay-mode" aria-haspopup="listbox" aria-expanded="false" aria-label="Intervalo do atraso">
 								<i class="ww-icon ww-icon--pulse"></i>
 							</button>
 							<div class="ww-popup ww-options ww-popup--delay" data-popup="delay-mode" role="listbox" aria-label="Intervalo do atraso" hidden>
-								<button type="button" role="option" class="ww-option" data-delay-step="0.5" aria-selected="true">{t("wiredfurni.params.delay.mode.standard")}</button>
-								<button type="button" role="option" class="ww-option" data-delay-step="0.05" aria-selected="false">{t("wiredfurni.params.delay.mode.precise")}</button>
+								<button type="button" role="option" class="ww-option" data-delay-mode="0" aria-selected="true">{t("wiredfurni.params.delay.mode.standard")}</button>
+								<button type="button" role="option" class="ww-option" data-delay-mode="1" aria-selected="false">{t("wiredfurni.params.delay.mode.precise")}</button>
 							</div>
 						</div>
 					</div>
 					<div class="ww-slider">
 						<button type="button" class="ww-button" data-delay-move="-1" aria-label="Diminuir o atraso"><i class="ww-icon ww-icon--arrow-left"></i></button>
-						<input type="range" min="0" max="60" step="0.5" value="0" aria-label={t("wiredfurni.params.delay.seconds")} data-delay-range />
+						<input type="range" min="0" max="120" step="1" value="0" aria-label={t("wiredfurni.params.delay.seconds")} data-delay-range />
 						<button type="button" class="ww-button" data-delay-move="1" aria-label="Aumentar o atraso"><i class="ww-icon ww-icon--arrow-right"></i></button>
 					</div>
 				</div>
 			);
 		}
 
-		return (
-			<div class="ww-section ww-section--source" data-section="source" data-sources={JSON.stringify(sourceList(section.sources))} data-target={initialTarget}>
+		const list = section.kind === "advanced" ? section.sections : [section];
+		const blocks = list.map((source) => (
+			<div class:list={["ww-section ww-section--source", { "ww-section--no-picking": !canPick(source) }]} data-section="source">
 				<div class="ww-row">
-					<strong class="ww-label">{t(section.title)}</strong>
-					<button type="button" class="ww-picking" aria-pressed="true" title={t("wiredfurni.params.furni_picking.tooltip")} aria-label={t("wiredfurni.params.furni_picking.tooltip")} hidden>
-						<i class="ww-icon ww-icon--picking"></i>
-					</button>
+					<strong class="ww-label">{t(source.title)}</strong>
+					<button type="button" class="ww-picking" aria-pressed="false" title={pickingTooltip} aria-label={pickingTooltip} hidden></button>
 				</div>
 				<div class="ww-cycle" data-cycle>
 					<button type="button" class="ww-button" data-step="-1" aria-label="Fonte anterior"><i class="ww-icon ww-icon--arrow-left"></i></button>
-					<span aria-live="polite">{sourceText((section.sources[initialTarget] ?? ["global"])[0])}</span>
+					<span aria-live="polite">{firstSource(sourceGroups(source), initialTarget)}</span>
 					<button type="button" class="ww-button" data-step="1" aria-label="Próxima fonte"><i class="ww-icon ww-icon--arrow-right"></i></button>
 				</div>
 			</div>
+		));
+		if (section.kind === "source") return blocks;
+		return (
+			<>
+				<button type="button" class="ww-advanced-toggle" data-advanced-toggle aria-expanded="false">{t("wiredfurni.params.sources.expand")}</button>
+				<div data-advanced-sections hidden>{blocks}</div>
+			</>
 		);
 	})}
 
 	<div class="ww-footer">
-		<button type="button" class="ww-action" data-close-popups>{t("wiredfurni.ready")}</button>
+		<button type="button" class="ww-action" data-save>{t("wiredfurni.ready")}</button>
 		<button type="button" class="ww-action" data-reset>{t("cancel")}</button>
 	</div>
 
-	{usesVariables && (
+	{config.variables && (
 		<template data-picker-template>
 			<div class="ww-tabs" role="tablist">
-				{PICKER_TABS.map(({ id, text }, index) => (
-					<button type="button" role="tab" class="ww-tab" data-tab={id} aria-selected={String(index === 0)} aria-label={text} title={text}>
+				{PICKER_TABS.map(({ id, text }) => (
+					<button type="button" role="tab" class="ww-tab" data-tab={id} aria-selected={String(id === "user_created")} aria-label={text} title={text}>
 						<i class={`ww-icon ww-icon--tab-${id}`}></i>
 					</button>
 				))}
@@ -298,529 +374,19 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 			</div>
 			<div
 				class="ww-variables"
+				data-level="0"
 				data-empty={t("wiredfurni.variable_picker.empty")}
 				data-blocked={t("wiredfurni.variable_picker.tooltip_disabled")}
 				data-group-only={t("wiredfurni.variable_picker.tooltip_not_selectable")}
 			></div>
-			
 		</template>
-		<script type="application/json" data-variables is:inline set:html={JSON.stringify(WIRED_VARIABLES)} />
 	)}
+	<script type="application/json" data-config is:inline set:html={JSON.stringify(config).replaceAll("<", "\\u003c")} />
 </wired-window>
 )}
 
 <script>
-	type Target = "furni" | "user" | "global" | "context";
-	type Source = { text: string; picks: boolean; primary: boolean };
-	type Variable = { name: string; access: string[]; children?: Variable[] };
-
-	const MAX_DELAY = 60;
-
-	const originOf = (name: string) => (name.startsWith("@") ? "internal" : name.startsWith("~") ? "dynamic" : "user_created");
-
-	class WiredWindow extends HTMLElement {
-		private variables: Record<Target, Variable[]> | null = null;
-		private recent: Record<string, string[]> = {};
-		private ready = false;
-
-		connectedCallback() {
-			if (this.ready) return;
-			this.ready = true;
-
-			const data = this.querySelector("[data-variables]");
-			if (data) this.variables = JSON.parse(data.textContent ?? "{}");
-
-			const template = this.querySelector<HTMLTemplateElement>("[data-picker-template]");
-			for (const picker of this.querySelectorAll<HTMLElement>("[data-picker]")) {
-				if (template) picker.append(template.content.cloneNode(true));
-				picker.dataset.tab = "all";
-			}
-
-			this.addEventListener("click", (event) => this.onClick(event));
-			this.addEventListener("input", (event) => this.onInput(event));
-			this.addEventListener("change", (event) => this.onChange(event));
-			this.addEventListener("keydown", (event) => this.onKeydown(event));
-			this.addEventListener("pointerover", (event) => this.onHover(event));
-			this.addEventListener("scroll", (event) => this.onScroll(event), true);
-			document.addEventListener("pointerdown", this.onOutside);
-
-			this.reset();
-		}
-
-		disconnectedCallback() {
-			document.removeEventListener("pointerdown", this.onOutside);
-		}
-
-		private onOutside = (event: Event) => {
-			if (!this.contains(event.target as Node)) this.closePopups();
-		};
-
-		// ── Eventos ────────────────────────────────────────────────
-
-		private onClick(event: Event) {
-			const target = event.target as HTMLElement;
-			const button = target.closest<HTMLElement>("button");
-
-			if (!button) {
-				if (!target.closest("[data-popup]")) this.closePopups();
-				return;
-			}
-
-			if (button.dataset.open) return this.togglePopup(button);
-			if (button.matches(".ww-target")) return this.setTarget(button);
-			if (button.dataset.step) return this.moveSource(button, Number(button.dataset.step));
-			if (button.dataset.tab) return this.setTab(button);
-			if (button.matches(".ww-search-clear")) return this.clearSearch(button);
-			if (button.matches(".ww-variable")) return this.chooseVariable(button);
-			if (button.matches("[data-show-advanced]")) return this.showAdvanced(button);
-			if (button.dataset.delayStep) return this.setDelayStep(button);
-			if (button.matches(".ww-option")) return this.chooseOption(button);
-			if (button.dataset.delayMove) return this.moveDelay(button, Number(button.dataset.delayMove));
-			if (button.matches(".ww-picking")) {
-				button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
-				return;
-			}
-			if (button.matches("[data-reset]")) return this.reset();
-			this.closePopups();
-		}
-
-		private onHover(event: PointerEvent) {
-			if (event.pointerType !== "mouse") return;
-			const row = (event.target as HTMLElement).closest<HTMLElement>(".ww-variable");
-			if (!row) return;
-			if ("group" in row.dataset) this.openSubmenu(row);
-			else this.closeSubmenus(row);
-		}
-
-		private onScroll(event: Event) {
-			const list = event.target as HTMLElement;
-			if (list.matches?.(".ww-variables")) this.closeSubmenus(list);
-		}
-
-		private onInput(event: Event) {
-			const input = event.target as HTMLInputElement;
-			if (input.matches("[data-delay-range]")) this.setDelay(input, Number(input.value));
-			if (input.matches(".ww-search")) {
-				const picker = input.closest<HTMLElement>("[data-picker]")!;
-				picker.dataset.tab = "search";
-				this.renderVariables(picker);
-			}
-			if (input.matches(".ww-reference input")) this.setReferenceValue(input.closest<HTMLElement>("[data-section]")!, input.value);
-		}
-
-		private onChange(event: Event) {
-			const input = event.target as HTMLInputElement;
-			if (input.matches("[data-delay-text]")) {
-				this.setDelay(input, Number(input.value.replace(",", ".")) || 0);
-			}
-			if (input.matches("[data-same-holder]")) {
-				const section = input.closest<HTMLElement>("[data-section]")!;
-				section.querySelector<HTMLFieldSetElement>("fieldset")!.disabled = input.checked;
-				if (input.checked && section.dataset.variable === undefined) this.setVariable(section, "");
-			}
-		}
-
-		private onKeydown(event: KeyboardEvent) {
-			const target = event.target as HTMLElement;
-
-			if (event.key === "Escape") {
-				const open = this.querySelector<HTMLElement>("[data-open][aria-expanded='true']");
-				this.closePopups();
-				open?.focus();
-				return;
-			}
-
-			if (event.key === "ArrowRight" && "group" in target.dataset) {
-				event.preventDefault();
-				this.openSubmenu(target)?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-				return;
-			}
-			const submenu = target.closest<HTMLElement>(".ww-submenu");
-			if (event.key === "ArrowLeft" && submenu) {
-				event.preventDefault();
-				const level = Number(submenu.dataset.level);
-				const row = submenu.parentElement!.querySelector<HTMLElement>(`[data-level="${level - 1}"] [aria-expanded="true"]`);
-				if (row) {
-					this.closeSubmenus(row);
-					row.focus({ preventScroll: true });
-				}
-				return;
-			}
-
-			const group = target.closest<HTMLElement>("[role='listbox'], [role='radiogroup'], [role='tablist'], .ww-variables, .ww-submenu");
-			const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-			if (!group || !step || target.tagName !== "BUTTON") return;
-
-			event.preventDefault();
-			const buttons = [...group.querySelectorAll<HTMLButtonElement>("button:not([hidden])")];
-			const next = buttons[(buttons.indexOf(target as HTMLButtonElement) + step + buttons.length) % buttons.length];
-			next.focus();
-			if (group.matches("[role='radiogroup'], [role='tablist']")) next.click();
-		}
-
-		// ── Listas abertas ─────────────────────────────────────────
-
-		private togglePopup(button: HTMLElement) {
-			const wasOpen = button.getAttribute("aria-expanded") === "true";
-			this.closePopups();
-			if (wasOpen) return;
-
-			const popup = button.closest(".ww-field-wrap")!.querySelector<HTMLElement>("[data-popup]")!;
-			popup.hidden = false;
-			button.setAttribute("aria-expanded", "true");
-
-			const picker = popup.querySelector<HTMLElement>("[data-picker]");
-			if (picker) {
-				picker.querySelector<HTMLInputElement>(".ww-search")!.value = "";
-				if (picker.dataset.tab === "search") picker.dataset.tab = "all";
-				this.renderVariables(picker);
-			}
-			popup.querySelector<HTMLElement>("[role='option'][aria-selected='true'], .ww-search")?.focus({ preventScroll: true });
-		}
-
-		private closePopups() {
-			for (const popup of this.querySelectorAll<HTMLElement>("[data-popup]")) popup.hidden = true;
-			for (const button of this.querySelectorAll("[data-open]")) button.setAttribute("aria-expanded", "false");
-		}
-
-		private chooseOption(button: HTMLElement) {
-			const wrap = button.closest<HTMLElement>(".ww-field-wrap")!;
-			for (const option of wrap.querySelectorAll("[role='option']")) option.setAttribute("aria-selected", String(option === button));
-			wrap.querySelector(".ww-field-text")!.textContent = button.textContent;
-			this.closePopups();
-			wrap.querySelector<HTMLElement>("[data-open]")!.focus();
-		}
-
-		private showAdvanced(button: HTMLElement) {
-			const options = [...button.parentElement!.querySelectorAll<HTMLElement>("[data-advanced]")];
-			for (const option of options) option.hidden = false;
-			button.hidden = true;
-			options[0]?.focus({ preventScroll: true });
-		}
-
-		// ── Tipo de variável e fontes ──────────────────────────────
-
-		private setTarget(button: HTMLElement) {
-			const section = button.closest<HTMLElement>("[data-section]")!;
-			const target = button.dataset.target as Target;
-
-			if (section.dataset.section === "reference") {
-				this.applyTarget(section, target);
-				if (section.dataset.variable !== undefined) this.setVariable(section, "");
-				return;
-			}
-
-			this.closePopups();
-			this.dataset.target = target;
-			this.markTarget(section, target);
-			this.setVariable(section, null);
-			for (const source of this.querySelectorAll<HTMLElement>("[data-section='source']")) this.applyTarget(source, target);
-			for (const reference of this.querySelectorAll<HTMLElement>("[data-section='reference']")) this.updateSameHolder(reference);
-		}
-
-		private markTarget(section: HTMLElement, target: Target) {
-			for (const button of section.querySelectorAll<HTMLElement>(".ww-target")) {
-				const checked = button.dataset.target === target;
-				button.setAttribute("aria-checked", String(checked));
-				button.tabIndex = checked ? 0 : -1;
-			}
-		}
-
-		private applyTarget(section: HTMLElement, target: Target) {
-			section.dataset.target = target;
-			section.dataset.source = "0";
-			this.markTarget(section, target);
-			this.renderSource(section);
-			if (section.dataset.section === "reference") this.updateSameHolder(section);
-			const picker = section.querySelector<HTMLElement>("[data-picker]");
-			if (picker) this.renderVariables(picker);
-		}
-
-		// "Usar o mesmo mobi ou usuário" só vale quando as duas variáveis são do mesmo tipo.
-		private updateSameHolder(section: HTMLElement) {
-			const same = section.querySelector<HTMLInputElement>("[data-same-holder]")!;
-			const target = section.dataset.target;
-			same.disabled = target !== this.dataset.target || (target !== "furni" && target !== "user");
-			if (same.disabled) same.checked = false;
-			section.querySelector<HTMLFieldSetElement>("fieldset")!.disabled = same.checked;
-		}
-
-		private moveSource(button: HTMLElement, step: number) {
-			const section = button.closest<HTMLElement>("[data-section]")!;
-			const total = this.sources(section).length;
-			section.dataset.source = String((Number(section.dataset.source ?? 0) + step + total) % total);
-			this.renderSource(section);
-		}
-
-		private sources(section: HTMLElement): Source[] {
-			return JSON.parse(section.dataset.sources ?? "{}")[section.dataset.target ?? ""] ?? [];
-		}
-
-		private renderSource(section: HTMLElement) {
-			const sources = this.sources(section);
-			const current = sources[Number(section.dataset.source ?? 0)];
-			if (!current) return;
-
-			section.querySelector("[data-cycle] span")!.textContent = current.text;
-			for (const arrow of section.querySelectorAll<HTMLButtonElement>("[data-step]")) arrow.disabled = sources.length < 2;
-			const picking = section.querySelector<HTMLElement>(".ww-picking");
-			if (picking) {
-				picking.hidden = !current.picks;
-				picking.setAttribute("aria-pressed", String(current.primary));
-			}
-		}
-
-		// ── Escolha de variável ────────────────────────────────────
-
-		private setTab(button: HTMLElement) {
-			const picker = button.closest<HTMLElement>("[data-picker]")!;
-			picker.dataset.tab = button.dataset.tab;
-			this.renderVariables(picker);
-			if (button.dataset.tab === "search") picker.querySelector<HTMLElement>(".ww-search")!.focus({ preventScroll: true });
-		}
-
-		private clearSearch(button: HTMLElement) {
-			const picker = button.closest<HTMLElement>("[data-picker]")!;
-			const search = picker.querySelector<HTMLInputElement>(".ww-search")!;
-			search.value = "";
-			this.renderVariables(picker);
-			search.focus({ preventScroll: true });
-		}
-
-		private renderVariables(picker: HTMLElement) {
-			const section = picker.closest<HTMLElement>("[data-section]")!;
-			const target = (section.dataset.section === "reference" ? section.dataset.target : this.dataset.target) as Target;
-			const tab = picker.dataset.tab ?? "all";
-			const search = picker.querySelector<HTMLInputElement>(".ww-search")!.value.trim().toLowerCase();
-			const list = picker.querySelector<HTMLElement>(".ww-variables")!;
-
-			for (const button of picker.querySelectorAll<HTMLElement>(".ww-tab")) {
-				const selected = button.dataset.tab === tab;
-				button.setAttribute("aria-selected", String(selected));
-				button.tabIndex = selected ? 0 : -1;
-			}
-
-			let variables = this.variables?.[target] ?? [];
-			const matches = (variable: Variable, path: string): boolean =>
-				path.toLowerCase().includes(search) ||
-				(variable.children?.some((child) => matches(child, `${path}.${child.name}`)) ?? false);
-
-			if (tab === "recent") {
-				variables = (this.recent[target] ?? []).map((name) => ({ name, access: ["write", "remove"] }));
-			} else if (tab === "search") {
-				variables = search ? variables.filter((variable) => matches(variable, variable.name)) : [];
-			} else if (tab !== "all") {
-				variables = variables.filter(({ name }) => originOf(name) === tab);
-			}
-			picker.querySelector<HTMLElement>(".ww-search-clear")!.hidden = !search;
-
-			this.closeSubmenus(list);
-			list.dataset.level = "0";
-			list.replaceChildren(...variables.map((variable) => this.variableRow(section, list, variable)));
-			if (!variables.length) {
-				const empty = document.createElement("div");
-				empty.className = "ww-empty";
-				empty.textContent = list.dataset.empty ?? "";
-				list.append(empty);
-			}
-		}
-
-		private variableRow(section: HTMLElement, list: HTMLElement, variable: Variable, parent = "") {
-			const requires = section.dataset.requires;
-			const canChoose = ({ access, children }: Variable): boolean =>
-				children ? children.some(canChoose) : !requires || access.includes(requires);
-
-			const row = document.createElement("button");
-			row.type = "button";
-			row.className = "ww-variable";
-			row.textContent = variable.name;
-			row.dataset.name = parent ? `${parent}.${variable.name}` : variable.name;
-			if (variable.children) {
-				row.dataset.group = "";
-				row.title = list.dataset.groupOnly ?? "";
-				row.setAttribute("aria-haspopup", "menu");
-				row.setAttribute("aria-expanded", "false");
-			}
-			if (!canChoose(variable)) {
-				row.classList.add("ww-blocked");
-				row.title = list.dataset.blocked ?? "";
-				if (!variable.children) row.setAttribute("aria-disabled", "true");
-			}
-			return row;
-		}
-
-		private findVariable(target: Target, path: string) {
-			let found: Variable | undefined;
-			let level = this.variables?.[target] ?? [];
-			for (const name of path.split(".")) {
-				found = level.find((variable) => variable.name === name);
-				level = found?.children ?? [];
-			}
-			return found;
-		}
-
-		// O grupo abre um menu ao lado da lista; sem espaço na tela, ele fica por cima.
-		private openSubmenu(row: HTMLElement): HTMLElement | null {
-			const picker = row.closest<HTMLElement>("[data-picker]")!;
-			const section = row.closest<HTMLElement>("[data-section]")!;
-			const list = picker.querySelector<HTMLElement>(".ww-variables")!;
-			const level = Number(row.closest<HTMLElement>("[data-level]")!.dataset.level) + 1;
-			if (row.getAttribute("aria-expanded") === "true") return picker.querySelector<HTMLElement>(`.ww-submenu[data-level="${level}"]`);
-
-			const target = (section.dataset.section === "reference" ? section.dataset.target : this.dataset.target) as Target;
-			const path = row.dataset.name ?? "";
-			const children = this.findVariable(target, path)?.children;
-			if (!children) return null;
-
-			this.closeSubmenus(row);
-			row.setAttribute("aria-expanded", "true");
-			const submenu = document.createElement("div");
-			submenu.className = "ww-submenu";
-			submenu.dataset.level = String(level);
-			submenu.append(...children.map((child) => this.variableRow(section, list, child, path)));
-			picker.append(submenu);
-
-			const base = picker.getBoundingClientRect();
-			const from = row.closest<HTMLElement>("[data-level]")!.getBoundingClientRect();
-			const line = row.getBoundingClientRect();
-			const fits = from.right + submenu.offsetWidth <= document.documentElement.clientWidth;
-			submenu.style.left = `${(fits ? from.right : Math.max(8, document.documentElement.clientWidth - submenu.offsetWidth - 8)) - base.left}px`;
-			submenu.style.top = `${(fits ? line.top : line.bottom) - base.top}px`;
-			return submenu;
-		}
-
-		/** Fecha os menus abertos a partir do nível da linha (ou lista) informada. */
-		private closeSubmenus(from: HTMLElement) {
-			const container = from.closest<HTMLElement>("[data-level]") ?? from;
-			const level = Number(container.dataset.level ?? 0);
-			for (const submenu of from.closest("[data-picker]")!.querySelectorAll<HTMLElement>(".ww-submenu")) {
-				if (Number(submenu.dataset.level) > level) submenu.remove();
-			}
-			for (const row of container.querySelectorAll("[data-group]")) row.setAttribute("aria-expanded", "false");
-		}
-
-		private chooseVariable(button: HTMLElement) {
-			if ("group" in button.dataset) {
-				this.openSubmenu(button);
-				return;
-			}
-			if (button.matches(".ww-blocked")) return;
-
-			const section = button.closest<HTMLElement>("[data-section]")!;
-			const target = (section.dataset.section === "reference" ? section.dataset.target : this.dataset.target) as Target;
-			const name = button.dataset.name ?? "";
-			this.recent[target] = [name, ...(this.recent[target] ?? []).filter((item) => item !== name)];
-			this.setVariable(section, name);
-			this.closePopups();
-			section.querySelector<HTMLElement>("[data-open]")!.focus();
-		}
-
-		/** Sem nome, volta ao estado inicial. No Valor referência, "" é uma variável ainda não escolhida. */
-		private setVariable(section: HTMLElement, name: string | null) {
-			const field = section.querySelector<HTMLElement>(".ww-field-text");
-			if (field) {
-				field.textContent = name ?? field.dataset.placeholder ?? "";
-				field.classList.toggle("ww-placeholder", name === null);
-				return;
-			}
-
-			if (name === null) delete section.dataset.variable;
-			else section.dataset.variable = name;
-			section.querySelector<HTMLInputElement>(".ww-reference input")!.value = name ?? "0";
-			this.renderReference(section);
-		}
-
-		private setReferenceValue(section: HTMLElement, value: string) {
-			const target = section.dataset.target as Target;
-			const variable = this.findVariable(target, value.trim());
-			if (variable && !variable.children) section.dataset.variable = value.trim();
-			else delete section.dataset.variable;
-			this.renderReference(section);
-		}
-
-		private renderReference(section: HTMLElement) {
-			const input = section.querySelector<HTMLInputElement>(".ww-reference input")!;
-			const icon = section.querySelector<HTMLElement>(".ww-reference-type")!;
-			const variable = section.dataset.variable;
-			const valid = variable === undefined ? /^-?\d+$/.test(input.value.trim()) : variable !== "";
-
-			icon.hidden = variable === undefined;
-			icon.className = `ww-reference-type ww-target--${section.dataset.target}`;
-			const glyph = document.createElement("i");
-			glyph.className = `ww-icon ww-icon--type-${section.dataset.target}`;
-			icon.replaceChildren(glyph);
-
-			input.closest(".ww-field")!.classList.toggle("ww-invalid", !valid);
-			input.setAttribute("aria-invalid", String(!valid));
-			input.title = valid ? "" : (input.dataset.invalid ?? "");
-		}
-
-		// ── Atraso ─────────────────────────────────────────────────
-
-		private delayStep(section: Element) {
-			return Number(section.querySelector<HTMLElement>("[data-delay-step][aria-selected='true']")?.dataset.delayStep ?? 0.5);
-		}
-
-		private moveDelay(button: HTMLElement, direction: number) {
-			const section = button.closest("[data-section]")!;
-			const current = Number(section.querySelector<HTMLInputElement>("[data-delay-text]")!.value);
-			this.setDelay(button, current + direction * this.delayStep(section));
-		}
-
-		private setDelay(element: HTMLElement, value: number) {
-			const section = element.closest("[data-section]")!;
-			const step = this.delayStep(section);
-			const delay = Math.min(MAX_DELAY, Math.max(0, Math.round(value / step) * step));
-			const range = section.querySelector<HTMLInputElement>("[data-delay-range]")!;
-			section.querySelector<HTMLInputElement>("[data-delay-text]")!.value = String(Number(delay.toFixed(2)));
-			range.step = String(step);
-			range.value = String(delay);
-		}
-
-		private setDelayStep(button: HTMLElement) {
-			for (const option of button.parentElement!.children) option.setAttribute("aria-selected", String(option === button));
-			const section = button.closest("[data-section]")!;
-			this.setDelay(button, Number(section.querySelector<HTMLInputElement>("[data-delay-text]")!.value));
-			this.closePopups();
-			section.querySelector<HTMLElement>("[data-open]")!.focus();
-		}
-
-		// ── Estado inicial ─────────────────────────────────────────
-
-		private reset() {
-			this.closePopups();
-			const variable = this.querySelector<HTMLElement>("[data-section='variable']");
-			const initial = (this.dataset.initial ??= this.dataset.target ?? "user") as Target;
-			this.dataset.target = initial;
-			this.recent = {};
-
-			if (variable) {
-				this.markTarget(variable, initial);
-				this.setVariable(variable, null);
-			}
-			for (const section of this.querySelectorAll<HTMLElement>("[data-sources]")) {
-				const reference = section.dataset.section === "reference";
-				const same = section.querySelector<HTMLInputElement>("[data-same-holder]");
-				if (same) same.checked = false;
-				this.applyTarget(section, reference ? (section.dataset.initial as Target) : initial);
-				if (reference) this.setVariable(section, null);
-			}
-			for (const select of this.querySelectorAll<HTMLElement>("[data-section='select']")) {
-				select.querySelectorAll("[role='option']").forEach((option, index) => option.setAttribute("aria-selected", String(index === 0)));
-				select.querySelectorAll<HTMLElement>("[data-advanced]").forEach((option) => (option.hidden = true));
-				const advanced = select.querySelector<HTMLElement>("[data-show-advanced]");
-				if (advanced) advanced.hidden = false;
-				const text = select.querySelector<HTMLElement>(".ww-field-text")!;
-				text.textContent = text.dataset.initial ?? "";
-			}
-			for (const delay of this.querySelectorAll<HTMLElement>("[data-section='delay']")) {
-				delay.querySelectorAll("[data-delay-step]").forEach((option, index) => option.setAttribute("aria-selected", String(index === 0)));
-				this.setDelay(delay, 0);
-			}
-		}
-	}
-
-	if (!customElements.get("wired-window")) customElements.define("wired-window", WiredWindow);
+	import "@utils/wiredWindow";
 </script>
 
 <style is:global>
@@ -890,7 +456,7 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 	.ww-icon--arrow-right { width: 12px; height: 9px; background-image: url("../assets/wired-window/arrow-right.png"); }
 	.ww-icon--choose-variable { width: 11px; height: 13px; background-image: url("../assets/wired-window/choose-variable.png"); }
 	.ww-icon--pulse { width: 11px; height: 7px; background-image: url("../assets/wired-window/pulse.png"); }
-	.ww-icon--picking { width: 11px; height: 12px; background-image: url("../assets/wired-window/picking.png"); }
+	.ww-icon--pulse-precise { width: 11px; height: 7px; background-image: url("../assets/wired-window/pulse-precise.png"); }
 	.ww-icon--type-furni { width: 7px; height: 11px; background-image: url("../assets/wired-window/type-furni.png"); }
 	.ww-icon--type-user { width: 8px; height: 10px; background-image: url("../assets/wired-window/type-user.png"); }
 	.ww-icon--type-global { width: 7px; height: 7px; background-image: url("../assets/wired-window/type-global.png"); }
@@ -921,7 +487,7 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 	}
 
 	.ww-header-menu,
-	.ww-header-close {
+	.wired-window .ww-header-close {
 		position: absolute;
 		top: 8px;
 	}
@@ -946,6 +512,72 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 		color: #5a5a5a;
 		font-weight: 500;
 		font-size: 12.5px;
+	}
+
+	/* Menu ☰ */
+	.ww-menu {
+		position: absolute;
+		z-index: 7;
+		top: 20px;
+		left: 0;
+		width: 226px;
+		padding: 3px 0;
+		border: 1px solid #000;
+		border-radius: 3px;
+		background: #d6d6d6;
+		box-shadow: inset 0 0 0 1px #f2f2f2;
+		image-rendering: auto;
+	}
+
+	.wired-window .ww-menu-item {
+		position: relative;
+		display: block;
+		width: 100%;
+		padding: 3px 6px 3px 32px;
+		color: #000;
+		font-weight: 400;
+		line-height: 14px;
+		text-align: start;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.wired-window .ww-menu-item:hover { background: #c6c6c6; }
+	.wired-window .ww-menu-item:focus-visible { outline-offset: -2px; }
+
+	.wired-window .ww-menu-item[aria-disabled="true"] {
+		background: none;
+		color: #8a8a8a;
+		cursor: default;
+	}
+
+	.ww-menu-item[role="menuitemcheckbox"]::before {
+		content: "";
+		position: absolute;
+		inset: 1px auto auto 8px;
+		width: 18px;
+		height: 18px;
+		border: 1px solid #a0a0a0;
+		border-radius: 5px;
+		background: #fff;
+	}
+
+	.ww-menu-item[aria-checked="true"]::after {
+		content: "";
+		position: absolute;
+		inset: 4px auto auto 14px;
+		width: 6px;
+		height: 10px;
+		border: solid #222;
+		border-width: 0 2px 2px 0;
+		transform: rotate(42deg);
+	}
+
+	.ww-menu-line {
+		display: block;
+		height: 1px;
+		margin: 2px 7px;
+		background: #aaa;
 	}
 
 	/* Seções */
@@ -1040,10 +672,10 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 		transform: translateY(1px);
 	}
 
-	.ww-target--furni { --ww-target: #c09f1e; }
+	.ww-target--furni { --ww-target: #c3a017; }
 	.ww-target--user { --ww-target: #28952a; }
 	.ww-target--global { --ww-target: #1f8b94; }
-	.ww-target--context { --ww-target: #b4602a; }
+	.ww-target--context { --ww-target: #b96320; }
 
 	/* Botões */
 	.wired-window .ww-button,
@@ -1126,12 +758,15 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 		height: 18px;
 		border: 1px solid #55581f;
 		border-radius: 5px;
-		background: #7c8039;
+		background: url("../assets/wired-window/picking.png") center / 11px 12px no-repeat #7c8039;
+		image-rendering: pixelated;
 	}
+
+	.wired-window .ww-picking[data-picks="2"] { background-image: url("../assets/wired-window/picking-secondary.png"); }
 
 	.wired-window .ww-picking[aria-pressed="false"] {
 		border-color: var(--ww-line);
-		background: var(--ww-button);
+		background-color: #e0e0e0;
 	}
 
 	.ww-cycle {
@@ -1146,6 +781,125 @@ const usesVariables = sections.some(({ kind }) => kind === "variable" || kind ==
 		color: #222;
 		text-align: center;
 	}
+
+	.wired-window .ww-advanced-toggle {
+		display: block;
+		margin: 0 auto 5px;
+		padding: 1px 4px;
+		text-decoration: underline;
+	}
+
+	.ww-hint {
+		padding: 8px 2px 0;
+		color: #5a5a5a;
+		line-height: 12.5px;
+	}
+
+	.ww-section--checks { padding-bottom: 4px; }
+
+	.ww-section--checks .ww-check {
+		align-items: center;
+		min-height: 25px;
+		padding: 3px 0;
+		border: 0;
+	}
+
+	.ww-section--checks .ww-label + .ww-check { margin-top: 3px; }
+
+	.ww-disabled .ww-label { color: #8f8f8f; }
+	.ww-disabled .ww-field { opacity: 0.5; }
+
+	/* Balão com o erro do campo */
+	.ww-bubble {
+		position: absolute;
+		z-index: 4;
+		right: 0;
+		bottom: calc(100% + 4px);
+		left: 0;
+		padding: 3px 7px;
+		border: 1px solid #6d6d6d;
+		border-radius: 5px;
+		background: #fff;
+		color: #000;
+		font-size: 11px;
+		line-height: 13px;
+		pointer-events: none;
+	}
+
+	.ww-section--delay .ww-bubble { bottom: calc(100% - 4px); }
+
+	/* Aviso do jogo por cima da janela */
+	.ww-dialog {
+		position: absolute;
+		z-index: 9;
+		inset: 0 auto 0 0;
+		width: min(300px, calc(100vw - 32px));
+		display: grid;
+		place-items: center;
+		pointer-events: none;
+	}
+
+	.ww-dialog-box {
+		width: 100%;
+		border: 1px solid #000;
+		border-radius: 6px;
+		background: #ecebe3;
+		box-shadow: 2px 3px 0 rgb(0 0 0 / 0.35);
+		pointer-events: auto;
+	}
+
+	.ww-dialog-title {
+		position: relative;
+		padding: 5px 30px;
+		border-bottom: 1px solid #000;
+		border-radius: 5px 5px 0 0;
+		background: linear-gradient(#4b93ad, #2c7390);
+		color: #fff;
+		font-weight: 700;
+		text-align: center;
+	}
+
+	.wired-window .ww-dialog-close {
+		position: absolute;
+		top: 3px;
+		right: 5px;
+		width: 18px;
+		height: 18px;
+		border: 1px solid #000;
+		border-radius: 3px;
+		background: linear-gradient(45deg, transparent 45%, #fff 45% 55%, transparent 55%) center / 9px 9px no-repeat,
+			linear-gradient(-45deg, transparent 45%, #fff 45% 55%, transparent 55%) center / 9px 9px no-repeat,
+			#a63a2c;
+	}
+
+	.ww-dialog-body {
+		padding: 14px 22px 8px;
+		white-space: pre-line;
+	}
+
+	.ww-dialog-actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		padding: 8px 44px 14px;
+	}
+
+	.wired-window .ww-dialog-cancel {
+		margin-inline-end: auto;
+		text-decoration: underline;
+	}
+
+	.wired-window .ww-dialog-ok {
+		min-width: 38px;
+		padding: 3px 9px;
+		border: 2px solid #000;
+		border-radius: 4px;
+		background: linear-gradient(#f4f4f4 50%, #cfcfcf 50%);
+		font-weight: 700;
+	}
+
+	/* Sem o botão de escolher mobis, o jogo deixa a seção 3px mais baixa. */
+	.ww-section--no-picking .ww-cycle { margin-top: 13px; }
 
 	/* Rodapé */
 	.ww-footer {

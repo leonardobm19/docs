@@ -18,7 +18,7 @@ const OUTPUT_FILE = join(
 );
 
 const PREFIXES = ["wiredfurni."];
-const EXTRA_KEYS = ["cancel"];
+const EXTRA_KEYS = ["cancel", "generic.ok"];
 
 const response = await fetch(TEXTS_URL);
 if (!response.ok) {

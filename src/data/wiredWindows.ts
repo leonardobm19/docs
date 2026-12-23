@@ -15,6 +15,15 @@ export type WiredOption = { id: string; key: string } | { id: string; text: stri
 /** `write`: o valor pode ser alterado. `remove`: a variável pode ser removida. */
 export type VariableAccess = "write" | "remove";
 
+export interface SourceSection {
+	kind: "source";
+	title: string;
+	/** Uma lista fixa de fontes ou uma lista para cada tipo de variável da janela. */
+	sources: SourceKey[] | Partial<Record<VariableTarget, SourceKey[]>>;
+	/** Fonte que vem escolhida. Sem ela, vale a primeira da lista. */
+	initial?: SourceKey;
+}
+
 export type WiredSection =
 	| {
 			kind: "variable";
@@ -24,20 +33,34 @@ export type WiredSection =
 			/** O que a variável precisa permitir. As que não permitem aparecem apagadas. */
 			requires?: VariableAccess;
 	  }
-	| { kind: "select"; title: string; options: WiredOption[]; advanced?: WiredOption[] }
+	| {
+			kind: "select";
+			title: string;
+			options: WiredOption[];
+			/** Opções que só aparecem depois de "... mostrar avançado". */
+			advanced?: WiredOption[];
+			/** Opções que não usam o Valor referência e o desativam. */
+			withoutOperand?: string[];
+	  }
 	| {
 			kind: "reference";
 			title: string;
 			initial: VariableTarget;
 			sources: Record<VariableTarget, SourceKey[]>;
 	  }
-	| { kind: "delay" }
 	| {
-			kind: "source";
+			kind: "checks";
 			title: string;
-			/** Fontes disponíveis para cada tipo de variável escolhido na janela. */
-			sources: Partial<Record<VariableTarget, SourceKey[]>>;
-	  };
+			options: string[];
+			/** Aviso que o jogo mostra ao marcar uma das caixas. */
+			confirm?: { title: string; body: string };
+	  }
+	/** "Selecionar Mobi [0/20]", com a instrução de como escolher. */
+	| { kind: "picks" }
+	| { kind: "delay" }
+	/** Fontes escondidas atrás de "Mostrar configurações avançadas". */
+	| { kind: "advanced"; sections: SourceSection[] }
+	| SourceSection;
 
 export interface WiredWindowDefinition {
 	/** Primeira linha do título da janela, como aparece no jogo. */
@@ -45,7 +68,7 @@ export interface WiredWindowDefinition {
 	sections: WiredSection[];
 }
 
-/** Fontes em que o jogador escolhe mobis no quarto e que mostram a contagem. */
+/** Fontes em que o jogador escolhe mobis no quarto, na ordem das duas listas. */
 export const PICKED_SOURCES: SourceKey[] = ["furni.100", "furni.101"];
 export const MAX_PICKED_FURNI = 20;
 
@@ -92,6 +115,8 @@ export const WIRED_WINDOWS: Record<string, WiredWindowDefinition> = {
 					...[40, 41, 50, 60, 100, 101, 102, 103, 104, 105, 110].map(operation),
 					...BIT_OPERATIONS,
 				],
+				// Valor absoluto, Bitwise NOT e Bit count.
+				withoutOperand: ["60", "103", "110"],
 			},
 			{
 				kind: "reference",
@@ -137,6 +162,46 @@ export const WIRED_WINDOWS: Record<string, WiredWindowDefinition> = {
 					user: USER_SOURCES,
 					context: ["context"],
 				},
+			},
+		],
+	},
+
+	wf_act_send_signal: {
+		kind: "EFEITO WIRED",
+		sections: [
+			{
+				kind: "checks",
+				title: "wiredfurni.params.signal.send_options",
+				options: ["wiredfurni.params.signal.split_furni", "wiredfurni.params.signal.split_users"],
+				confirm: {
+					title: "wiredfurni.params.signal_warning.title",
+					body: "wiredfurni.params.signal_warning.desc",
+				},
+			},
+			{ kind: "picks" },
+			{ kind: "delay" },
+			{
+				kind: "advanced",
+				sections: [
+					{
+						kind: "source",
+						title: "wiredfurni.params.sources.furni.title.signal_antenna",
+						sources: FURNI_SOURCES,
+						initial: "furni.100",
+					},
+					{
+						kind: "source",
+						title: "wiredfurni.params.sources.furni.title.signal_forward",
+						sources: FURNI_SOURCES,
+						initial: "furni.200",
+					},
+					{
+						kind: "source",
+						title: "wiredfurni.params.sources.users.title.signal_forward",
+						sources: USER_SOURCES,
+						initial: "users.200",
+					},
+				],
 			},
 		],
 	},
