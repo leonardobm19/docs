@@ -80,7 +80,6 @@ const originOf = (path: string) =>
 export class WiredWindow extends HTMLElement {
 	private config!: WindowConfig;
 	private state!: State;
-	private clipboard: string | null = null;
 	private history: Partial<Record<Target, string[]>> = {};
 
 	connectedCallback() {
@@ -316,7 +315,6 @@ export class WiredWindow extends HTMLElement {
 		const { dataset } = button;
 		if (dataset.open) this.togglePopup(button);
 		else if (dataset.dialog) this.closeDialog(dataset.dialog === "ok");
-		else if (dataset.menu) this.runMenu(button);
 		else if (button.matches(".ww-target")) this.chooseTarget(button);
 		else if (dataset.step) this.moveSource(button, Number(dataset.step));
 		else if (dataset.tab) this.chooseTab(button);
@@ -406,7 +404,7 @@ export class WiredWindow extends HTMLElement {
 		}
 
 		const group = target.closest<HTMLElement>(
-			"[role='listbox'], [role='radiogroup'], [role='tablist'], [role='menu'], .ww-variables, .ww-submenu",
+			"[role='listbox'], [role='radiogroup'], [role='tablist'], .ww-variables, .ww-submenu",
 		);
 		const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key];
 		if (!group || !step || target.tagName !== "BUTTON") return;
@@ -432,7 +430,7 @@ export class WiredWindow extends HTMLElement {
 
 	// ── Janela ─────────────────────────────────────────────────────
 
-	private save(keepOpen = false) {
+	private save() {
 		this.closePopups();
 		const { state } = this;
 		const error = this.config.reference ? this.referenceError : "";
@@ -440,7 +438,7 @@ export class WiredWindow extends HTMLElement {
 
 		this.remember(state.target, state.variables[state.target]);
 		if (state.reference.usesVariable) this.remember(state.reference.target, state.reference.variables[state.reference.target]);
-		if (!keepOpen) for (const picker of this.all("[data-picker]")) this.renderVariables(picker);
+		for (const picker of this.all("[data-picker]")) this.renderVariables(picker);
 	}
 
 	/** A aba de recentes só recebe a variável quando a configuração é salva. */
@@ -448,26 +446,6 @@ export class WiredWindow extends HTMLElement {
 		if (!path) return;
 		const list = (this.history[target] ?? []).filter((item) => item !== path);
 		this.history[target] = [path, ...list].slice(0, MAX_HISTORY);
-	}
-
-	private runMenu(button: HTMLElement) {
-		if (button.getAttribute("aria-disabled") === "true") return;
-		const action = button.dataset.menu;
-		if (action === "paste_into") {
-			button.setAttribute("aria-checked", String(button.getAttribute("aria-checked") !== "true"));
-			return;
-		}
-		this.closePopups();
-		if (action === "copy") {
-			this.clipboard = JSON.stringify(this.state);
-			this.one("[data-menu='paste']").setAttribute("aria-disabled", "false");
-		}
-		if (action === "paste" && this.clipboard) {
-			this.state = JSON.parse(this.clipboard);
-			this.render(true);
-		}
-		if (action === "reset" || action === "close") this.reset();
-		if (action === "save") this.save(true);
 	}
 
 	private toggleAdvanced(expanded?: boolean) {
@@ -527,7 +505,7 @@ export class WiredWindow extends HTMLElement {
 			this.renderVariables(picker);
 		}
 		popup
-			.querySelector<HTMLElement>("[role='option'][aria-selected='true'], .ww-search, [role^='menuitem']")
+			.querySelector<HTMLElement>("[role='option'][aria-selected='true'], .ww-search")
 			?.focus({ preventScroll: true });
 	}
 

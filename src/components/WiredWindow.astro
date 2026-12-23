@@ -67,21 +67,6 @@ const PICKER_TABS = ["all", "recent", "user_created", "dynamic", "internal", "se
 	text: t(`wiredfurni.variable_picker.tab.${id}`),
 }));
 
-// Itens do menu ☰, na ordem do jogo. `null` é a linha que separa os grupos.
-const MENU: ({ id: string; disabled?: boolean; toggle?: boolean; tooltip?: string } | null)[] = [
-	{ id: "copy", tooltip: "copy_paste" },
-	{ id: "paste", tooltip: "copy_paste", disabled: true },
-	{ id: "paste_into", tooltip: "paste_into", toggle: true },
-	null,
-	{ id: "clear_picks", disabled: true },
-	{ id: "reset" },
-	null,
-	{ id: "open_menu" },
-	null,
-	{ id: "save", tooltip: "save" },
-	{ id: "close" },
-];
-
 const optionText = (option: WiredOption) => ("text" in option ? option.text : t(option.key));
 
 const sections = definition?.sections ?? [];
@@ -159,30 +144,8 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 {insidePage && (
 <wired-window class="wired-window not-content" role="group" aria-label={label} data-pagefind-ignore>
 	<div class="ww-header">
-		<div class="ww-header-menu" data-popup-root>
-			<button type="button" class="ww-button" data-open="menu" aria-haspopup="menu" aria-expanded="false" aria-label="Menu da janela">
-				<i class="ww-icon ww-icon--menu"></i>
-			</button>
-			<div class="ww-menu" data-popup="menu" role="menu" hidden>
-				{MENU.map((item) =>
-					item === null ? (
-						<span class="ww-menu-line" role="separator"></span>
-					) : item.id === "open_menu" ? (
-						<a role="menuitem" class="ww-menu-item" href="/referencia/ferramentas-do-criador/visao-geral/">{t("wiredfurni.params.menu.open_menu")}</a>
-					) : (
-						<button
-							type="button"
-							role={item.toggle ? "menuitemcheckbox" : "menuitem"}
-							class="ww-menu-item"
-							data-menu={item.id}
-							aria-disabled={item.disabled ? "true" : undefined}
-							aria-checked={item.toggle ? "false" : undefined}
-							title={item.tooltip && t(`wiredfurni.params.menu.${item.tooltip}.tooltip`)}
-						>{t(`wiredfurni.params.menu.${item.id}`)}</button>
-					),
-				)}
-			</div>
-		</div>
+		{/* No jogo, este botão abre o menu da janela. Aqui ele é só parte do desenho. */}
+		<span class="ww-button ww-header-menu" aria-hidden="true"><i class="ww-icon ww-icon--menu"></i></span>
 		<span class="ww-header-title">{t("wiredfurni.title")}</span>
 		<button type="button" class="ww-button ww-header-close" data-reset aria-label={t("wiredfurni.params.menu.close")}><i class="ww-icon ww-icon--close"></i></button>
 		<strong class="ww-kind">{definition?.kind}</strong>
@@ -531,7 +494,7 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 		text-align: center;
 	}
 
-	.ww-header-menu,
+	.wired-window .ww-header-menu,
 	.wired-window .ww-header-close {
 		position: absolute;
 		top: 8px;
@@ -557,72 +520,6 @@ const pickingTooltip = t("wiredfurni.params.furni_picking.tooltip");
 		color: #5a5a5a;
 		font-weight: 500;
 		font-size: 12.5px;
-	}
-
-	/* Menu ☰ */
-	.ww-menu {
-		position: absolute;
-		z-index: 7;
-		top: 20px;
-		left: 0;
-		width: 226px;
-		padding: 3px 0;
-		border: 1px solid #000;
-		border-radius: 3px;
-		background: #d6d6d6;
-		box-shadow: inset 0 0 0 1px #f2f2f2;
-		image-rendering: auto;
-	}
-
-	.wired-window .ww-menu-item {
-		position: relative;
-		display: block;
-		width: 100%;
-		padding: 3px 6px 3px 32px;
-		color: #000;
-		font-weight: 400;
-		line-height: 14px;
-		text-align: start;
-		text-decoration: none;
-		white-space: nowrap;
-	}
-
-	.wired-window .ww-menu-item:hover { background: #c6c6c6; }
-	.wired-window .ww-menu-item:focus-visible { outline-offset: -2px; }
-
-	.wired-window .ww-menu-item[aria-disabled="true"] {
-		background: none;
-		color: #8a8a8a;
-		cursor: default;
-	}
-
-	.ww-menu-item[role="menuitemcheckbox"]::before {
-		content: "";
-		position: absolute;
-		inset: 1px auto auto 8px;
-		width: 18px;
-		height: 18px;
-		border: 1px solid #a0a0a0;
-		border-radius: 5px;
-		background: #fff;
-	}
-
-	.ww-menu-item[aria-checked="true"]::after {
-		content: "";
-		position: absolute;
-		inset: 4px auto auto 14px;
-		width: 6px;
-		height: 10px;
-		border: solid #222;
-		border-width: 0 2px 2px 0;
-		transform: rotate(42deg);
-	}
-
-	.ww-menu-line {
-		display: block;
-		height: 1px;
-		margin: 2px 7px;
-		background: #aaa;
 	}
 
 	/* Seções */
