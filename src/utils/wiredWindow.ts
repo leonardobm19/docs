@@ -1,6 +1,8 @@
 // Comportamento de <WiredWindow />. O componente entrega o HTML pronto e a
 // configuração em JSON; aqui fica o estado da janela e o que cada clique muda.
 
+import { defaultWiredTheme, WIRED_THEME_KEY } from "../data/wiredThemes";
+
 export type Target = "furni" | "user" | "global" | "context";
 
 export interface VariableConfig {
@@ -117,6 +119,23 @@ const fromSteps = (steps: number, step: number) => String(Number((steps * step).
 const originOf = (path: string) =>
 	path.startsWith("@") ? "internal" : path.startsWith("~") ? "dynamic" : "user_created";
 
+/** Troca o tema de todas as janelas da página. `save` guarda a escolha para as próximas. */
+function setTheme(theme: string, save = true) {
+	document.documentElement.dataset.wiredTheme = theme;
+	document.dispatchEvent(new CustomEvent("wired-theme"));
+	if (!save) return;
+	try {
+		localStorage.setItem(WIRED_THEME_KEY, theme);
+	} catch {
+		// Sem acesso ao armazenamento, o tema vale só até sair da página.
+	}
+}
+
+// Acompanha a escolha feita em outra aba.
+window.addEventListener("storage", ({ key, newValue }) => {
+	if (key === WIRED_THEME_KEY) setTheme(newValue ?? defaultWiredTheme(), false);
+});
+
 export class WiredWindow extends HTMLElement {
 	private config!: WindowConfig;
 	private state!: State;
@@ -140,12 +159,22 @@ export class WiredWindow extends HTMLElement {
 		this.addEventListener("pointerover", (event) => this.onHover(event));
 		this.addEventListener("scroll", (event) => this.onScroll(event), true);
 		document.addEventListener("pointerdown", this.onOutside);
+		document.addEventListener("wired-theme", this.markTheme);
+		this.markTheme();
 		this.reset();
 	}
 
 	disconnectedCallback() {
 		document.removeEventListener("pointerdown", this.onOutside);
+		document.removeEventListener("wired-theme", this.markTheme);
 	}
+
+	private markTheme = () => {
+		const theme = document.documentElement.dataset.wiredTheme;
+		for (const option of this.all("[data-theme-option]")) {
+			option.setAttribute("aria-selected", String(option.dataset.themeOption === theme));
+		}
+	};
 
 	// ── Estado ─────────────────────────────────────────────────────
 
@@ -454,6 +483,7 @@ export class WiredWindow extends HTMLElement {
 		const { dataset } = button;
 		if (dataset.open) this.togglePopup(button);
 		else if (dataset.dialog) this.closeDialog(dataset.dialog === "ok");
+		else if (dataset.themeOption) this.chooseTheme(button);
 		else if (button.matches(".ww-target")) this.chooseTarget(button);
 		else if (dataset.step) this.moveSource(button, Number(dataset.step));
 		else if (dataset.tab) this.chooseTab(button);
@@ -711,6 +741,12 @@ export class WiredWindow extends HTMLElement {
 		if (select.notice?.option !== select.ids[this.state.selects[index]] || this.noticed.has(select)) return;
 		this.noticed.add(select);
 		this.openDialog(select.notice.title, select.notice.body, false, () => this.one("[data-open]", field).focus());
+	}
+
+	private chooseTheme(button: HTMLElement) {
+		setTheme(button.dataset.themeOption!);
+		this.closePopups();
+		this.one("[data-open='theme']").focus();
 	}
 
 	private showAdvancedOptions(button: HTMLElement) {
